@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Secure Card Entry</title>
+    <style>
+      :root {
+        --bg: #0b0f14;
+        --panel: #121926;
+        --text: #f5f7fb;
+        --muted: rgba(245, 247, 251, 0.7);
+        --border: rgba(255, 255, 255, 0.12);
+        --danger: #ff5b5b;
+        --ok: #4ade80;
+        --btn: rgba(255, 255, 255, 0.12);
+        --btnPrimary: rgba(255, 255, 255, 0.22);
+        --focus: rgba(255, 255, 255, 0.35);
+      }
+
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial,
+          "Apple Color Emoji", "Segoe UI Emoji";
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      .container {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 24px 16px 40px;
+      }
+
+      .panel {
+        margin-top: 14px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        border-radius: 14px;
+        padding: 14px;
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 12px;
+      }
+
+      @media (min-width: 560px) {
+        .row.two {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+
+      label {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin: 0 0 6px;
+      }
+
+      .hosted-field {
+        box-sizing: border-box;
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.06);
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+      }
+
+      .mock-input {
+        width: 100%;
+        box-sizing: border-box;
+        border: none;
+        background: transparent;
+        color: var(--text);
+        outline: none;
+        font-size: 16px;
+      }
+
+      .message {
+        display: none;
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.04);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+
+      .message.ok {
+        border-color: rgba(74, 222, 128, 0.35);
+        color: var(--ok);
+      }
+
+      .message.error {
+        border-color: rgba(255, 91, 91, 0.35);
+        color: var(--danger);
+      }
+
+      .actions {
+        display: flex;
+        gap: 10px;
+        margin-top: 14px;
+      }
+
+      button {
+        flex: 1;
+        min-height: 44px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--btn);
+        color: var(--text);
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      button.primary {
+        background: var(--btnPrimary);
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .footer {
+        margin-top: 14px;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.4;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="container">
+      <form id="payment-form" class="panel" aria-label="Card entry form">
+        <div class="title" style="font-size: 16px; font-weight: 600">Secure Card Entry</div>
+        <div class="subtitle" style="margin-top: 2px; font-size: 13px; color: var(--muted)">
+          Card details are entered in secure hosted fields.
+        </div>
+
+        <div class="row" style="margin-top: 12px">
+          <div>
+            <label>Card Number</label>
+            <div id="card-number" class="hosted-field"></div>
+          </div>
+        </div>
+
+        <div class="row two" style="margin-top: 12px">
+          <div>
+            <label>Expiration Date</label>
+            <div id="expiration-date" class="hosted-field"></div>
+          </div>
+          <div>
+            <label>CVV</label>
+            <div id="cvv" class="hosted-field"></div>
+          </div>
+        </div>
+
+        <div id="message" class="message" role="status" aria-live="polite">Initializing...</div>
+
+        <div class="actions">
+          <button id="cancelBtn" type="button">Cancel</button>
+          <button id="payBtn" class="primary" type="submit" disabled>Continue</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Braintree Hosted Fields (Web) -->
+    <script src="https://js.braintreegateway.com/web/3.100.0/js/client.min.js"></script>
+    <script src="https://js.braintreegateway.com/web/3.100.0/js/hosted-fields.min.js"></script>
+
+    <script>
+      (function () {
+        // Mock controls (edit these two values when testing locally)
+        // 1) MOCK: 1 (enabled) / 0 (disabled)
+        // 2) RESULT: 'success' / 'fail'
+        var MOCK = 1;
+        var RESULT = 'success';
+
+        function getParam(name) {
+          var params = new URLSearchParams(window.location.search);
+          var value = params.get(name);
+          return value === null ? '' : value;
+        }
+
+        function setMessage(text, kind) {
+          var el = document.getElementById('message');
+          el.className = 'message' + (kind ? ' ' + kind : '');
+          el.textContent = text;
+        }
+
+        function safeRedirect(returnUrl, query) {
+          if (!returnUrl) {
+            return;
+          }
+          var glue = returnUrl.indexOf('?') >= 0 ? '&' : '?';
+          window.location.assign(returnUrl + glue + query);
+
+          // Best-effort: close the browser UI after returning to the app.
+          // This usually works for in-app auth sessions; it's a harmless no-op otherwise.
+          window.setTimeout(function () {
+            try {
+              window.close();
+            } catch (e) {
+              // no-op
+            }
+          }, 400);
+        }
+
+        var quoteId = getParam('quoteId');
+        var apiBaseUrl = getParam('apiBaseUrl');
+        var returnUrl = getParam('returnUrl');
+        var mockMode = Number(MOCK) === 1;
+        var mockOutcome = String(RESULT || 'success').toLowerCase();
+
+        // Defaults (customize when you host this page)
+        var clientTokenPath = getParam('clientTokenPath') || '/api/payments/braintree/client-token';
+
+        // Ensure apiBaseUrl has no trailing slash
+        if (apiBaseUrl && apiBaseUrl.endsWith('/')) {
+          apiBaseUrl = apiBaseUrl.slice(0, -1);
+        }
+
+        var clientTokenUrl = (apiBaseUrl || '') + clientTokenPath;
+
+        var payBtn = document.getElementById('payBtn');
+        var cancelBtn = document.getElementById('cancelBtn');
+        var form = document.getElementById('payment-form');
+
+        cancelBtn.addEventListener('click', function () {
+          safeRedirect(returnUrl, 'status=canceled');
+          setMessage('Canceled.', '');
+        });
+
+        function fetchClientToken() {
+          var payload = {
+            quoteId: quoteId || null
+          };
+
+          return fetch(clientTokenUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          })
+            .then(function (res) {
+              if (!res.ok) {
+                return fetch(clientTokenUrl, { method: 'GET' });
+              }
+              return res;
+            })
+            .then(function (res) {
+              if (!res.ok) {
+                throw new Error('Failed to fetch client token');
+              }
+              return res.json();
+            })
+            .then(function (data) {
+              if (!data || !data.clientToken) {
+                throw new Error('Client token response missing clientToken');
+              }
+              return data.clientToken;
+            });
+        }
+
+        // Nonce-only POC: this page only tokenizes and returns the nonce.
+        // No transaction is created from the browser.
+
+        var hostedFieldsInstance = null;
+
+        setMessage('Initializing...', '');
+
+        function mountMockInputs() {
+          var cardNumberEl = document.getElementById('card-number');
+          var expEl = document.getElementById('expiration-date');
+          var cvvEl = document.getElementById('cvv');
+
+          if (cardNumberEl) {
+            cardNumberEl.innerHTML =
+              '<input class="mock-input" inputmode="numeric" autocomplete="cc-number" placeholder="4111 1111 1111 1111" />';
+          }
+          if (expEl) {
+            expEl.innerHTML = '<input class="mock-input" inputmode="numeric" autocomplete="cc-exp" placeholder="MM/YY" />';
+          }
+          if (cvvEl) {
+            cvvEl.innerHTML = '<input class="mock-input" inputmode="numeric" autocomplete="cc-csc" placeholder="123" />';
+          }
+        }
+
+        function initMockMode() {
+          mountMockInputs();
+          hostedFieldsInstance = {
+            tokenize: function () {
+              var fakeNonce = 'fake-nonce-' + String(Date.now());
+              return Promise.resolve({ nonce: fakeNonce });
+            }
+          };
+
+          payBtn.disabled = false;
+          payBtn.textContent = 'Continue';
+          setMessage('Mock mode enabled. Ready.', '');
+        }
+
+        if (mockMode) {
+          initMockMode();
+        } else {
+          fetchClientToken()
+            .then(function (clientToken) {
+              setMessage('Loading secure fields...', '');
+
+              return braintree.client.create({ authorization: clientToken });
+            })
+            .then(function (clientInstance) {
+              return braintree.hostedFields.create({
+                client: clientInstance,
+                styles: {
+                  input: {
+                    'font-size': '16px',
+                    color: '#f5f7fb'
+                  },
+                  ':focus': {
+                    color: '#f5f7fb'
+                  },
+                  '.invalid': {
+                    color: '#ff5b5b'
+                  },
+                  '.valid': {
+                    color: '#4ade80'
+                  }
+                },
+                fields: {
+                  number: {
+                    selector: '#card-number',
+                    placeholder: '4111 1111 1111 1111'
+                  },
+                  expirationDate: {
+                    selector: '#expiration-date',
+                    placeholder: 'MM/YY'
+                  },
+                  cvv: {
+                    selector: '#cvv',
+                    placeholder: '123'
+                  }
+                }
+              });
+            })
+            .then(function (hf) {
+              hostedFieldsInstance = hf;
+              payBtn.disabled = false;
+              payBtn.textContent = 'Continue';
+              setMessage('Ready.', '');
+            })
+            .catch(function (err) {
+              setMessage('Unable to initialize card entry form. ' + (err && err.message ? err.message : ''), 'error');
+            });
+        }
+
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (!hostedFieldsInstance) {
+            setMessage('Card entry form is not ready yet.', 'error');
+            return;
+          }
+
+          payBtn.disabled = true;
+          cancelBtn.disabled = true;
+          setMessage('Saving payment method...', '');
+
+          // Tokenize card details into a nonce (no PAN/CVV leaves Braintree Hosted Fields).
+          hostedFieldsInstance
+            .tokenize()
+            .then(function (payload) {
+              if (mockMode) {
+                if (mockOutcome === 'failed' || mockOutcome === 'error') {
+                  throw new Error('Mock card entry failed.');
+                }
+
+                setMessage('Saved.', 'ok');
+                safeRedirect(returnUrl, 'status=success&nonce=' + encodeURIComponent(payload.nonce));
+                return Promise.resolve({ nonce: payload.nonce });
+              }
+
+              setMessage('Saved.', 'ok');
+              safeRedirect(returnUrl, 'status=success&nonce=' + encodeURIComponent(payload.nonce));
+              return Promise.resolve({ nonce: payload.nonce });
+            })
+            .catch(function (err) {
+              var msg = err && err.message ? err.message : 'Unable to save payment method.';
+              setMessage(msg, 'error');
+              safeRedirect(returnUrl, 'status=failed');
+            })
+            .finally(function () {
+              payBtn.disabled = false;
+              cancelBtn.disabled = false;
+            });
+        });
+      })();
+    </script>
+  </body>
+</html>
